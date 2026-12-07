@@ -1,0 +1,13 @@
+{
+  "gameDir": "D:\\Games\\AzurPromiliaJP",
+  "launcherDir": "D:\\Games\\AzurPromiliaJP_Launcher",
+  "cacheDir": "",
+  "glbDir": "",
+  "python": "",
+  "pythonPath": "",
+  "unityCnKey": "",
+  "scanNodes": 50,
+  "scanNodeMax": 500000,
+  "scanWorkers": 0,
+  "indexFill": "slow"
+}

@@ -1,0 +1,25 @@
+# 自用：Python/Node 中间产物
+__pycache__/
+*.pyc
+*.pyo
+
+# 本机真实配置（含路径与密钥），只提交示例；.bak/.old 这些备份同样含密钥
+local.config.json
+local.config.json.*
+!local.config.example.json
+
+# 从游戏包体提取出来的缓存（骨架/粒子/预览数据），绝不进仓库
+cache/
+logs/
+*.log
+qa/out/
+
+# 扩容/安装产物（游戏派生的二进制与 55MB 清单），绝不进仓库
+output/
+physics/backup/
+physics/output/
+physics/*.json
+
+# 开发手册只留本机，不进仓库
+physics/MANUAL.md
+MANUAL.md

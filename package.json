@@ -1,0 +1,57 @@
+{
+  "name": "@local/cloth-studio-dev",
+  "version": "0.1.0-dev",
+  "private": true,
+  "type": "module",
+  "description": "布料工作台：参数编辑 + 骨架物理预览（路径/密钥/缓存全部走本机配置，仓库不含游戏资源）（测试版：改这里不会影响发行包）",
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "icon.svg",
+    "core/cloth_api.py",
+    "core/dsh_config.py",
+    "core/preview_cache.py",
+    "core/tier_model.py",
+    "fade/fade_unvoid.py",
+    "fade/recut.py",
+    "physics/grow.py",
+    "physics/manifest_chunks.py",
+    "physics/manifest_layout.py",
+    "physics/cloth_tune.py",
+    "physics/apply_all.py",
+    "physics/grow_verify.py",
+    "physics/GROW.md",
+    "physics/CLOTH_TUNE.md",
+    "indexer/build_index.py",
+    "indexer/enum_shard.py",
+    "indexer/scan_shard.py",
+    "indexer/setup_index.py",
+    "docs/DETAIL.md",
+    "docs/INSTALL.md",
+    "docs/PARAMS.md",
+    "docs/RELEASE.md",
+    "locale/*.json",
+    "local.config.example.json",
+    "requirements.txt",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-conversation"
+      ]
+    }
+  }
+}

@@ -1,0 +1,3 @@
+- insert:
+    - id: cloth-studio-dev
+      name: '@local/cloth-studio-dev'

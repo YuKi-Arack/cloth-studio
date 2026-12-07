@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "Cloth studio",
+    "description": "Tune MagicaCloth2 cloth parameters per character in a wide window: sliders, container headroom and response curves, then write the result into the game bundle (equal-length patch or automatic growth)."
+  }
+}
