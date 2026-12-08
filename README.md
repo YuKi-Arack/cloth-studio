@@ -2,6 +2,13 @@
 
 MagicaCloth2 布料参数工作台（DeepSeek Harness 插件）。左边是**2D 点阵**物理预览，右边是参数面板；改完可以试算、智能适配（扩容）并写回游戏的资源包。
 
+> ## ⚠️ 只支持日服（JP），国服（CN）未做任何测试
+>
+> - **作者没对国服做过任何形式的测试**：所有实测、调参、预览、安装验证都基于日服客户端。
+> - **在没改造插件的情况下直接改国服包体，会出现难以预料的情况**：轻则包体判损坏、客户端重下几十 GB，重则触发反作弊/封号。后果由操作者自己承担，作者不负责。
+> - **作者情况特殊，不提供任何形式的国服支持**：不解答、不指导、不接受国服相关 issue/私信。
+> - 但插件是开源的，**附带的手册足够让 DSH 自己把插件改造成国服版**：国服与日服的差异、要改哪几处、按什么顺序验证，都写在 [`docs/CN-PORTING.md`](docs/CN-PORTING.md) 里（差异是只读核对过的，不是猜的）。
+
 > **只想装插件？** 不用 clone，去 [Releases](../../releases) 下 `cloth-studio-X.Y.Z.tgz`，在 DSH 的插件管理里装即可；源码安装看下面这份文档。
 
 ## 第一次用？先看 [`docs/INSTALL.md`](docs/INSTALL.md)
@@ -26,7 +33,8 @@ fade/                    包体解密 / 段重切的底层实现
 indexer/                 索引生成：setup_index（角色/预制体表）、build_index（扫包）、
                          scan_shard / enum_shard（分片子进程）
 docs/                    INSTALL.md（安装与首次使用）、DETAIL.md（实现口径）、
-                         PARAMS.md（参数全表）、RELEASE.md（发版与安装）
+                         PARAMS.md（参数全表）、RELEASE.md（发版与安装）、
+                         CN-PORTING.md（国服差异与改造清单，非支持承诺）
 ```
 
 `core/dsh_config.py` 顶部的 `PHYSICS_DIR` 决定 `physics/`、`fade/` 从哪加载（默认取同级目录，换位置用环境变量 `CLOTH_PHYSICS_DIR` 覆盖），所以这几个目录要保持同级。

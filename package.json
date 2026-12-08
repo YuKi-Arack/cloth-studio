@@ -37,6 +37,7 @@
     "docs/INSTALL.md",
     "docs/PARAMS.md",
     "docs/RELEASE.md",
+    "docs/CN-PORTING.md",
     "locale/*.json",
     "local.config.example.json",
     "requirements.txt",

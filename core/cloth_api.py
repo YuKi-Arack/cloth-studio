@@ -123,11 +123,14 @@ GROW_COMPRESSION = 12            # 游戏自己用的 LZ4 HC 等级
 def _default_manifest_names():
     """当前该用哪份 manifest：自动取版本号最大的（游戏更新会换文件名）。
 
-    优先游戏目录，其次 output/restore_manifest。返回 (name, hash_name)。
-    这两个常量只是"默认值"，真正用的路径由 _manifest_pairs() 决定。
+    更新层和 StreamingAssets 两种布局都要看（首装机器上只有后者）。返回
+    (name, hash_name)。这两个常量只是"默认值"，真正用的路径由 _manifest_pairs() 决定。
     """
+    pkg = os.path.join(DATA_RES, "default_package")
+    spkg = os.path.join(STREAM_RES, "default_package")
     try:
-        rec = ML.latest_manifest(os.path.join(DATA_RES, "default_package"),
+        rec = ML.latest_manifest(pkg, os.path.join(pkg, "ManifestFiles"),
+                                 spkg, os.path.join(spkg, "ManifestFiles"),
                                  os.path.join(OUT_DIR, "restore_manifest"))
     except ML.LayoutError as e:
         # 一个 manifest 都找不到时不要退回某个写死的旧版本（会把旧布局写进游戏），
@@ -3245,14 +3248,24 @@ def _remember_manifest(path):
     return False
 
 
-def _manifest_pairs():
-    """可能和当前 .r 配套的 manifest/.hash 候选，**版本号大的优先**。
+def _manifest_dirs():
+    """manifest 可能出现的位置，按「越靠前越可信」排。
 
-    游戏目录里那份是"当前版本"，更新后必须优先用它（写回旧版本等于把游戏
-    降级，而且旧 manifest 里的偏移已经和新布局对不上）；output/restore_manifest
-    里放的是历史原件，只在游戏目录那份不配套时兜底。
+    **两种布局都要看**（2026-12-08 用户反馈「候选目录都是空的」就是这个坑）：
+
+    - 更新层 `.res/default_package/ManifestFiles/<包名>_<版本>.bytes`（YooAsset 标准布局）
+    - StreamingAssets `.res/default_package/<包名>_<版本>.bytes`
+      ——首装那份直接躺在包目录里，**没有 ManifestFiles 子目录**
+
+    只扫更新层的话，一台从没热更过的机器上一个候选都找不到：包在
+    StreamingAssets 里（初始化照常能跑），manifest 却谁都看不见，于是扩容
+    永远失败、每次都被迫退回去牺牲组件。
     """
-    dirs = [os.path.join(DATA_RES, "default_package", "ManifestFiles"), ORIG_MAN_DIR]
+    pkg = os.path.join(DATA_RES, "default_package")
+    spkg = os.path.join(STREAM_RES, "default_package")
+    dirs = [os.path.join(pkg, "ManifestFiles"), pkg,
+            os.path.join(spkg, "ManifestFiles"), spkg,
+            ORIG_MAN_DIR]
     # output/baseline_<版本>/ 是"这个版本的原始 manifest"（游戏目录那份已经被
     # 我们改过 CRC/段表，和原始 .r 不再配套；缺了这个就只能退到历史版本）
     if os.path.isdir(OUT_DIR):
@@ -3260,6 +3273,37 @@ def _manifest_pairs():
             if d.startswith("baseline_"):
                 dirs.append(os.path.join(OUT_DIR, d))
     dirs.append(os.path.join(OUT_DIR, "restore_manifest"))
+    out, seen = [], set()
+    for d in dirs:
+        key = os.path.abspath(d)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(d)
+    return out
+
+
+def _manifest_dir_report():
+    """候选目录各自的状态，拼进报错里（用户反馈常常没有日志，得让它自己说清）。"""
+    rows = []
+    for d in _manifest_dirs():
+        if not os.path.isdir(d):
+            rows.append("%s（目录不存在）" % d)
+            continue
+        n = sum(1 for r in ML.scan_manifests(d) if r["has_hash"])
+        rows.append("%s（%d 份可用）" % (d, n) if n
+                    else "%s（没有 .bytes + .hash）" % d)
+    return "；".join(rows)
+
+
+def _manifest_pairs():
+    """可能和当前 .r 配套的 manifest/.hash 候选，**版本号大的优先**。
+
+    游戏目录里那份是"当前版本"，更新后必须优先用它（写回旧版本等于把游戏
+    降级，而且旧 manifest 里的偏移已经和新布局对不上）；output/restore_manifest
+    里放的是历史原件，只在游戏目录那份不配套时兜底。候选目录见 _manifest_dirs()。
+    """
+    dirs = _manifest_dirs()
 
     recs, seen = [], set()
     for d in dirs:
@@ -3288,15 +3332,18 @@ def _pristine_manifest(r_bytes, name):
     # manifest（3330236）算出产物、写回时目标文件已经不存在，118 秒的扩容白做，
     # 最后报"游戏目录里没有 …3330236.bytes"。
     try:
-        cur = ML.latest_manifest(os.path.join(DATA_RES, "default_package"))
+        pkg = os.path.join(DATA_RES, "default_package")
+        spkg = os.path.join(STREAM_RES, "default_package")
+        # 两种布局都带上：更新层先看 ManifestFiles，再看包目录；StreamingAssets 同理
+        cur = ML.latest_manifest(pkg, os.path.join(pkg, "ManifestFiles"),
+                                 spkg, os.path.join(spkg, "ManifestFiles"))
         cur_abs = os.path.abspath(cur["manifest"])
     except Exception:
         cur_abs = ""
-    game_man_dir = os.path.abspath(os.path.join(DATA_RES, "default_package",
-                                               "ManifestFiles"))
-    pairs.sort(key=lambda p: (0 if os.path.abspath(p[0]) == cur_abs else
-                              1 if os.path.dirname(os.path.abspath(p[0])) == game_man_dir
-                              else 2,
+    # 同目录优先用 _manifest_dirs() 的次序（游戏当前版本 > StreamingAssets > 历史备份）
+    order = {os.path.abspath(d): i for i, d in enumerate(_manifest_dirs())}
+    pairs.sort(key=lambda p: (0 if os.path.abspath(p[0]) == cur_abs else 1,
+                              order.get(os.path.dirname(os.path.abspath(p[0])), 99),
                               p[0]))
     for m, h in pairs:
         try:
@@ -3315,9 +3362,14 @@ def _pristine_manifest(r_bytes, name):
         _remember_manifest(m)
         return {"manifest": m, "hash": h, "man": man, "bundle_index": idx,
                 "rows": len(rows), "parts": parts}
+    shown = tried[:6]
+    if len(tried) > len(shown):
+        shown.append("…另有 %d 份也不配套" % (len(tried) - len(shown)))
     raise GROW.GrowError(
-        "找不到与 %s 配套的原始 manifest（.r=%d 字节）：%s"
-        % (name, len(r_bytes), "；".join(tried) or "候选目录都是空的"))
+        "找不到与 %s 配套的原始 manifest（.r=%d 字节）：%s。找过的目录：%s"
+        % (name, len(r_bytes),
+           "；".join(shown) or "没有任何可用的 manifest",
+           _manifest_dir_report()))
 
 
 def _seg_index(parts, off):
@@ -4361,7 +4413,28 @@ def act_apply_grow(req):
     return res
 
 
-def _merge_manifest(product_path, r_paths):
+def _current_manifest_rec(base_dir=None):
+    """游戏"现在这份"manifest 在哪。
+
+    首装机器上更新层 `.res` 里可能一份都没有（清单只在内置层
+    `StreamingAssets/.res/default_package/`，而且直接躺在包目录里）；
+    安装目标目录自己那份优先（那是我们上一次装出来的，别的包记录在里面）。
+    """
+    cands = []
+    for d in (base_dir, _game_pkg_dir(),
+              os.path.join(STREAM_RES, "default_package")):
+        if d and os.path.isdir(d):
+            cands.append(d)
+    for d in cands:
+        try:
+            rec = ML.latest_manifest(d, d, os.path.join(OUT_DIR, "restore_manifest"))
+        except Exception:
+            continue
+        return rec
+    return None
+
+
+def _merge_manifest(product_path, r_paths, base_dir=None):
     """把产物清单合并进"游戏里现在这份"：只替换本次安装的那几个包。
 
     产物清单是从原始基线推出来的，它记的其它包还是出厂状态；直接装上去会把
@@ -4369,8 +4442,7 @@ def _merge_manifest(product_path, r_paths):
     包表里的 id 是稳定的，用它对齐，只搬"这次改的包"的记录和段表。
     """
     try:
-        import apply_all
-        rec = _game_pkg_dir() and apply_all.ML.latest_manifest(_game_pkg_dir(), apply_all.RESTORE_DIR)
+        rec = _current_manifest_rec(base_dir)
         if not rec:
             return product_path
         cur = GROW.Manifest(rec["manifest"])
@@ -4566,11 +4638,13 @@ def install_grown(req):
                 "error": "产物文件不存在：%s" % "，".join(map(str, missing))}
 
     # 产物清单必须是游戏当前版本的名字：拿旧版本名写回去 = 把游戏降级，
-    # 而且 ManifestsFiles 里根本没有那个文件，下面的备份会直接失败
+    # 而且 ManifestsFiles 里根本没有那个文件，下面的备份会直接失败。
+    # 当前版本要从"游戏现在真正在用的那份"取：首装机器上它在内置层。
     cur_name = ""
     try:
-        cur_name = os.path.basename(ML.latest_manifest(
-            os.path.join(DATA_RES, "default_package"))["manifest"])
+        _rec = _current_manifest_rec()
+        if _rec:
+            cur_name = os.path.basename(_rec["manifest"])
     except Exception:
         cur_name = ""
     prod_name = os.path.basename(m_path)
@@ -4605,7 +4679,8 @@ def install_grown(req):
     bundle_dir = req.get("dest_bundle_dir") or os.path.join(dest_root, "BundleFiles")
     man_dir = req.get("dest_manifest_dir") or os.path.join(dest_root, "ManifestFiles")
     # 产物清单只更新本次这几个包，其余包沿用游戏里现有的记录（否则会把别的补丁冲掉）
-    merged = _merge_manifest(m_path, [b["r"] for b in bundles])
+    # 合并基准优先用安装目标目录那份：首装机器的更新层是空的，清单只在内置层。
+    merged = _merge_manifest(m_path, [b["r"] for b in bundles], base_dir=man_dir)
     m_path = merged
     h_path = os.path.join(os.path.dirname(merged), _hash_name(os.path.basename(merged)))
     targets = [(b["r"], os.path.join(bundle_dir, b["name"])) for b in bundles]
@@ -4624,15 +4699,23 @@ def install_grown(req):
     # 热更会把更新层里的包删掉、只剩内置层那份（这次 2z58 就是这样）。
     # 这种包该装进更新层（内置层不动，游戏按"更新层优先"读到我们的补丁），
     # 目标文件此刻还不存在，属于"新增文件"，备份阶段不该拦。
+    # 清单同理：首装机器更新层里一份清单都没有（全在内置层），第一次装补丁
+    # 就是在更新层"新建"清单；只有目标目录里一份清单都没有时才允许新建，
+    # 否则宁可报错，也不能往已有清单旁边再塞一份不同版本号的。
+    man_dir_empty = not any(r["has_hash"] for r in ML.scan_manifests(man_dir)) \
+        if man_dir else True
     new_dests = {}
     for _src, dst in targets:
         if os.path.exists(dst):
             continue
         if not _src or not os.path.exists(_src):
             continue
-        if os.path.abspath(dst).startswith(os.path.abspath(bundle_dir)) \
-                and not os.path.abspath(dst).startswith(os.path.abspath(STREAM_RES)):
-            new_dests[os.path.abspath(dst)] = _src
+        d_abs = os.path.abspath(dst)
+        b_abs = os.path.abspath(bundle_dir)
+        if d_abs.startswith(b_abs) and not d_abs.startswith(os.path.abspath(STREAM_RES)):
+            new_dests[d_abs] = _src
+        elif man_dir_empty and os.path.dirname(d_abs) == os.path.abspath(man_dir):
+            new_dests[d_abs] = _src
 
     stamp = time.strftime("%Y%m%d_%H%M%S")
     bdir = os.path.join(OUT_DIR, "install_backup_" + stamp)

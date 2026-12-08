@@ -204,5 +204,5 @@ DSH Web 里的 `/cloth-studio`。第一次进来如果索引还没建好，面�
 | --- | --- |
 | `UnityCN 密钥没配` | `unityCnKey` 没填或格式不对（要 16 字节十六进制） |
 | 角色列表空白 | 没跑过 `indexer/build_index.py --auto` + `indexer/setup_index.py` |
-| 参数能读但安装报错 | `gameDir` 指到了国服/其他版本；只支持日服包体 |
+| 参数能读但安装报错 | `gameDir` 指到了国服/其他版本；**只支持日服包体**，国服未测试、不提供支持（想自己改造看 [CN-PORTING.md](CN-PORTING.md)） |
 | 改了配置不生效 | worker 是常驻的，禁用再启用插件（或重启 DSH） |

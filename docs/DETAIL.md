@@ -251,3 +251,37 @@ output/install_backup_*/      每次安装前的三件套快照
 remaining（真 IO，2026-12-06 最新一次 7003ms）：grow 1.2s（重切块演算）、
 crc 0.6~1.0s（写 55MB 清单）、install 2.8s（备份 11MB 包 + 写出清单 + 索引落盘）、
 清单冷解析 ~2.8s（每个新进程第一次必付）。
+
+## 11. manifest 定位：两种布局都要看（2026-12-08）
+
+扩容必须先找到「和这份 `.r` 配套的原始 manifest」，靠它读段表。以前只在**更新层**
+找：
+
+```
+AzurPromiliaJP_Data\.res\default_package\ManifestFiles\0release_default_package_<版本>.bytes
+```
+
+但**首装机器**上这份清单根本不在那儿，YooAsset 把它直接放在内置层的包目录里，
+没有 `ManifestFiles` 子目录：
+
+```
+AzurPromiliaJP_Data\StreamingAssets\.res\default_package\0release_default_package_<版本>.bytes
+```
+
+于是从没热更过的机器：包在 StreamingAssets 里（初始化照常能跑），清单却谁都看不见，
+`_manifest_pairs()` 返回空 → 扩容每次都失败 → 只能退回「牺牲非胸部组件」。
+
+修法（`core/cloth_api.py`）：
+
+| 位置 | 改了什么 |
+| --- | --- |
+| `_manifest_dirs()` | 新增函数，候选目录统一从这里出：更新层 `ManifestFiles`、更新层包目录、内置层 `ManifestFiles`、内置层包目录、`orig_manifests`、`baseline_*`、`restore_manifest`（去重） |
+| `_pristine_manifest()` | 按上面次序排候选（游戏当前那份仍排第一）；报错改为列出「每个候选目录的状态」（目录不存在 / 没有 .bytes+.hash / 几份可用），用户反馈没日志时也能定位 |
+| `_current_manifest_rec()` | 新增；`install_grown` 判断「产物是不是按旧清单算的」、以及 `_merge_manifest` 找合并基准，都改用它（优先安装目标目录，其次游戏目录，最后内置层） |
+| `install_grown` | 首装机器更新层里**一份清单都没有**时，允许在 `ManifestFiles` 里新建清单/.hash（目标目录已有别的清单时仍然拒绝，免得旁边多塞一份不同版本号） |
+
+验证：把 `.res` 指向空目录、游戏目录指向空壳（模拟首装机），`_pristine_manifest`
+能靠内置层那份清单定位成功（bundle_index 正确、段数对得上）；`install_grown`
+在假游戏目录里成功写出 `BundleFiles/<包>.r` + `ManifestFiles/<清单>.bytes/.hash`。
+正常机器（更新层有清单）行为不变，仍优先用 3386147 那份。
+
