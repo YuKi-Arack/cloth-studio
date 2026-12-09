@@ -15,6 +15,19 @@
 改动直接进现有安装管线（`applyGrow` 会把该组件的每份副本都写一遍，
 塞不下自动扩段），装完和别的参数一样可以「还原原始文件」退回。
 
+### 按物理类型禁用不生效的参数
+
+布型定了以后有些参数拖了根本不动，现在按 `clothType` 自动置灰（连数字框一起）：
+
+| 布型 | 被禁用 | 官方依据 |
+|---|---|---|
+| 骨弹簧 `10` | 重力（`gravity`/`gravityDirX~Z`/`gravityFalloff`）、背挡（`backstop`/`backstopRadius`/`backstopDist`）、自碰撞（`selfMode`/`selfThickness`/`clothMass`）、`colliderMode` | BoneSpring Limitations：重力自动关闭、无背挡、无自碰撞、碰撞模式固定 Point |
+| 骨链 `1` | 弹簧四项 `springPower`/`springLimit`/`springNormal`/`springNoise` | 官方：spring 只在固定属性顶点上生效，且目前只有 BoneSpring 有这个功能 |
+
+- 每行挂浅灰「此型无效」角标，悬停给官方理由；类型说明下面多一行「本型已禁用：…」；
+- 只禁 UI，**不改包里的值**：原来的数字照旧保留，切回另一种类型立刻恢复可调；
+- 表里没列的参数（`damping`/`distance`/`angleRestore`/`angleLimit*`/`bend`/风/惯性…）两种布型都生效。
+
 ### 根因：为什么之前没人发现 107002 的胸不对
 
 `1_05_107002`（米砂）的胸部块 `cloth_014_XX` 是全库 **199 个布料组件里唯一**

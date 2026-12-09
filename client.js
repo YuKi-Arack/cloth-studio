@@ -536,7 +536,7 @@ window.__ModuleLoader__.load({
     }
 
     // 失焦才提交，否则输入 "0.5" 时打完 "0." 就被夹回 0 了
-    const NumField = ({ value, min, max, step, onCommit, style }) => {
+    const NumField = ({ value, min, max, step, onCommit, style, disabled }) => {
       const [draft, setDraft] = useState(() => Number(value).toFixed(3))
       useEffect(() => { setDraft(Number(value).toFixed(3)) }, [value])
       const commit = () => {
@@ -548,6 +548,7 @@ window.__ModuleLoader__.load({
       }
       return h('input', {
         className: 'ct-num', style, type: 'number', min, max, step,
+        disabled: !!disabled,
         value: draft,
         onChange: (e) => setDraft(e.target.value),
         onBlur: commit,
@@ -634,6 +635,41 @@ window.__ModuleLoader__.load({
       },
     ]
     const typeInfoOf = (v) => CLOTH_TYPES.find((t) => Number(t.v) === Number(v)) || null
+
+    // 哪些参数在哪种布型下**不生效**（官方手册口径，2026-12-10）：
+    //   骨弹簧 BoneSpring(10) 的 Limitations：重力自动关闭、无背挡、无自碰撞、
+    //     Transform 连接固定 Line、碰撞模式固定 Point；
+    //   骨链 BoneCloth(1)：官方「spring 只在固定属性点上生效，且目前只有 BoneSpring 有」，
+    //     所以 springPower / springLimit / springNormal / springNoise 拖了不动。
+    // 表里没有的键 = 两种布型都生效，保持可调。
+    const PARAM_TYPE_OFF = {
+      10: {
+        summary: '重力、背挡、自碰撞、碰撞模式（骨弹簧官方 Limitations 全部不支持）',
+        off: {
+          gravity: '骨弹簧会自动关闭重力（官方 Limitations），改了不生效',
+          gravityDirX: '同上：骨弹簧不使用重力',
+          gravityDirY: '同上：骨弹簧不使用重力',
+          gravityDirZ: '同上：骨弹簧不使用重力',
+          gravityFalloff: '同上：骨弹簧不使用重力',
+          backstop: '骨弹簧不支持背挡（官方 Limitations）',
+          backstopRadius: '骨弹簧不支持背挡（官方 Limitations）',
+          backstopDist: '骨弹簧不支持背挡（官方 Limitations）',
+          selfMode: '骨弹簧不支持自碰撞（官方 Limitations）',
+          selfThickness: '骨弹簧不支持自碰撞（官方 Limitations）',
+          clothMass: 'clothMass 只用于相互碰撞，而骨弹簧不支持自/相互碰撞',
+          colliderMode: '骨弹簧的碰撞模式固定为 Point（官方 Limitations），改不了',
+        },
+      },
+      1: {
+        summary: '弹簧四项（springPower / springLimit / springNormal / springNoise）：弹簧只对骨弹簧生效',
+        off: {
+          springPower: '官方：spring 只在固定属性顶点上生效，目前只有 BoneSpring 有 → 骨链拖了不动',
+          springLimit: '同上：骨链没有弹簧位移，limitDistance 无效',
+          springNormal: '同上：骨链没有弹簧位移，normalLimitRatio 无效',
+          springNoise: '同上：骨链没有弹簧位移，springNoise 无效',
+        },
+      },
+    }
 
     // 官方口径：字段路径 / 官方区间 / 官方默认 / 官方说明 / 官方备注（出处见 docs/PARAMS.md）
     const OFFICIAL = {
@@ -954,6 +990,11 @@ window.__ModuleLoader__.load({
 .ct-reset:hover:not(:disabled){opacity:1;border-color:#6b7cff;color:#6b7cff}
 .ct-reset:disabled{opacity:.18;cursor:default}
 .ct-param[data-default="0"] label{color:#6b7cff}
+.ct-param[data-off="1"]{opacity:.55}
+.ct-param[data-off="1"] .ct-param-ctl input{filter:grayscale(1)}
+.ct-off-badge{font-style:normal;font-size:10.5px;line-height:14px;padding:0 5px;border-radius:999px;
+  background:#ececf2;color:#6a6a7a;white-space:nowrap}
+.ct-off-note{margin-top:4px;color:#8a5e00}
 .ct-param-top{display:flex;align-items:baseline;justify-content:space-between;gap:8px;min-width:0}
 .ct-param-top label{display:flex;align-items:center;gap:6px;font-size:11.5px;
   color:var(--dsw-alias-label-secondary,#5a5a66);cursor:help;min-width:0;flex:1 1 auto}
@@ -5257,17 +5298,31 @@ window.__ModuleLoader__.load({
           + (unsavedDetail.some((x) => !targets.includes(x.name)) ? '\n（没勾选的组件不会被写入，勾上再点安装）' : '')
         : ''
 
+      // 当前布型下"不生效"的参数：官方手册给了明确的限制清单，拖了也不会动，
+      // 以前面板照常给滑条，用户会以为"改了没反应"是 bug（实测吐槽过）。
+      const typeNo = Number(params.clothType ?? defaults.clothType ?? (current && current.clothType))
+      const typeRule = PARAM_TYPE_OFF[typeNo] || null
+      const offWhyOf = (k) => (typeRule && typeRule.off[k]) || null
+      const offBadge = (k) => {
+        const why = offWhyOf(k)
+        return why ? h('em', { className: 'ct-off-badge', title: why }, '此型无效') : null
+      }
+
       const paramNode = (key) => {
+        const offWhy = offWhyOf(key)
         if (key === 'backstop') {
-          return h('div', { className: 'ct-param', key },
+          return h('div', { className: 'ct-param', key, 'data-off': offWhy ? '1' : '0' },
             h('div', { className: 'ct-param-top' },
-              h('label', { title: `${tooltipFor('backstop')}\n出厂 ${fmtVal(defaults.backstop)} · 文件 ${fmtVal(fileValueOf(active, 'backstop').val)} · 面板 ${fmtVal(params.backstop)}` },
+              h('label', { title: `${tooltipFor('backstop')}${offWhy ? `\n\n【当前布型不生效】${offWhy}` : ''}\n出厂 ${fmtVal(defaults.backstop)} · 文件 ${fmtVal(fileValueOf(active, 'backstop').val)} · 面板 ${fmtVal(params.backstop)}` },
                 h('span', { className: 'ct-pname' }, '防穿透 backstop'),
+                offBadge('backstop'),
                 unsavedBadge('backstop')),
               resetBtn(key)),
             h('div', { className: 'ct-param-ctl' },
               h('select', {
                 className: 'ct-select',
+                disabled: !!offWhy,
+                title: offWhy || '',
                 value: params.backstop ? 1 : 0,
                 onChange: (e) => setParam('backstop', Number(e.target.value)),
               },
@@ -5283,10 +5338,13 @@ window.__ModuleLoader__.load({
         const stepT = span > 0 ? Math.max(1e-4, s.step / span) : 1
         const decimals = (String(s.step).split('.')[1] || '').length
         const toReal = (x) => Number((s.min + x * span).toFixed(decimals))
-        return h('div', { className: 'ct-param', key, 'data-default': isDefault(key) ? '1' : '0' },
+        return h('div', { className: 'ct-param', key,
+          'data-default': isDefault(key) ? '1' : '0',
+          'data-off': offWhy ? '1' : '0' },
           h('div', { className: 'ct-param-top' },
-            h('label', { title: `${tooltipFor(key)}\n出厂 ${fmtVal(defaults[key])} · 文件 ${fmtVal(fileValueOf(active, key).val)} · 面板 ${fmtVal(params[key])}` },
+            h('label', { title: `${tooltipFor(key)}${offWhy ? `\n\n【当前布型不生效】${offWhy}` : ''}\n出厂 ${fmtVal(defaults[key])} · 文件 ${fmtVal(fileValueOf(active, key).val)} · 面板 ${fmtVal(params[key])}` },
               h('span', { className: 'ct-pname' }, s.label),
+              offBadge(key),
               unsavedBadge(key),
               simBadge(key)),
             h('div', { className: 'ct-param-tools' },
@@ -5297,7 +5355,8 @@ window.__ModuleLoader__.load({
           h('div', { className: 'ct-param-ctl' },
             h('input', {
               type: 'range',
-              title: tooltipFor(key),
+              title: offWhy || tooltipFor(key),
+              disabled: !!offWhy,
               min: 0, max: 1, step: stepT,
               value: t,
               onChange: (e) => setParam(key, toReal(Number(e.target.value))),
@@ -5305,6 +5364,7 @@ window.__ModuleLoader__.load({
             h(NumField, {
               min: s.min, max: s.max, step: s.step,
               value: params[key] ?? 0,
+              disabled: !!offWhy,
               onCommit: (v) => setParam(key, v),
             })))
       }
@@ -5699,7 +5759,15 @@ window.__ModuleLoader__.load({
             h('div', { className: 'ct-hint' },
               typeInfoOf(params.clothType ?? defaults.clothType ?? current?.clothType)
                 ? typeInfoOf(params.clothType ?? defaults.clothType ?? current?.clothType).hint
-                : '这个组件在包里没有类型字段（可能不是布料组件）')),
+                : '这个组件在包里没有类型字段（可能不是布料组件）'),
+            (() => {
+              const t = Number(params.clothType ?? defaults.clothType ?? (current && current.clothType))
+              const rule = PARAM_TYPE_OFF[t]
+              return rule
+                ? h('div', { className: 'ct-hint ct-off-note' },
+                  `本型已禁用（按官方手册）：${rule.summary}`)
+                : null
+            })()),
         ),
 
         h(BaseCard, { onSaved: () => setBaseVer((n) => n + 1) }),

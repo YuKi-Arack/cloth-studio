@@ -27,6 +27,10 @@ output/install_backup_*/      每次安装前的三件套快照
   `_sanitize_params` 会拒绝其它值——写错会让组件不初始化。
   资产包副本的 MonoBehaviour 顶层还有一个同名 `clothType`，**不参与运行时分支**，
   不用写；三份副本的内层都要写（2026-12-09 实测，见 TECH.md §41）。
+- **参数按布型置灰**：`PARAM_TYPE_OFF`（`client.js`，`CLOTH_TYPES` 下面）是唯一真源，
+  `10` 禁重力/背挡/自碰撞/`colliderMode`（BoneSpring 官方 Limitations），
+  `1` 禁 `springPower`/`springLimit`/`springNormal`/`springNoise`（spring 只对 BoneSpring 生效）。
+  只影响 UI，不下发、不改包内值；面板判定用**当前下拉框的值**，所以切类型立刻重算。
 
 ---
 
