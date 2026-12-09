@@ -216,6 +216,23 @@ PARAMS = {
     "distCurveTip": "distanceConstraint.stiffness.curve.m_Curve.1.value",
     "dampCurveTip": "damping.curve.m_Curve.1.value",
     "radiusCurveTip": "radius.curve.m_Curve.1.value",
+    # ---- 布料类型（结构字段，不是手感参数）
+    #
+    # 2026-12-09 实测（1_05_107002 的 cloth_014_XX）：这个字段决定运行时走哪条求解路径。
+    #   10 = 网格布：顶点参与模拟，会被骨骼带着上下压弹、左右摆；
+    #    1 = 骨链：只旋转骨骼、不写网格顶点，只有左右摆动，没有上下形变。
+    # 全库 199 个布料组件里只有 24 个是 10；胸部 _XX 默认全是 10，
+    # 唯一一例 1 就是 107002 的胸块（见 TECH.md §41）。
+    # 写内层 serializeData/clothSerializeData 就够：资产包和预制体两份内层都写。
+    "clothType": "clothType",
+}
+
+# 面板允许选的布料类型：游戏里真实出现过、形态已知的两个值。
+# 0/2/3 等值在任何一个角色的包体里都没出现过，写进去可能让组件不初始化，
+# 所以下拉框只给这两档；要试别的值必须改代码、自己承担风险。
+CLOTH_TYPES = {
+    10: "网格布 MeshSpring",
+    1: "骨链 BoneCloth",
 }
 
 # 面板要看的曲线：key -> (显示名, 路径前缀)
@@ -1834,6 +1851,20 @@ def _sanitize_params(params):
     if out.get("angleRestore", 0) and not out.get("useAngleRestore"):
         fixes.append("useAngleRestore 0→1（angleRestore>0 时必须启用）")
         out["useAngleRestore"] = 1
+    # 布料类型是枚举：必须是整数，且只认游戏里真实出现过的值。
+    # 写错值最轻的表现是组件不初始化（物理整体失效），所以宁可拒绝也不能猜。
+    if "clothType" in out:
+        try:
+            want = int(round(float(out["clothType"])))
+        except (TypeError, ValueError):
+            want = None
+        if want not in CLOTH_TYPES:
+            fixes.append("clothType %r 不是已知类型，已忽略" % (out.get("clothType"),))
+            out.pop("clothType", None)
+        else:
+            if out["clothType"] != want:
+                fixes.append("clothType %r→%d" % (out["clothType"], want))
+            out["clothType"] = want
     return out, fixes
 
 
@@ -6433,7 +6464,11 @@ def geo_of(comp):
     geo = _parse_sel(tt)
     if geo is None:
         return None
-    geo["clothType"] = tt.get("clothType")
+    # 布料类型读**内层**那份：资产包副本的顶层还有个同名字段，但它不参与运行时
+    # 分支（实测把内层 1→10 生效、顶层停在 1 也照样生效），这里优先内层。
+    inner = tt.get("clothSerializeData") or tt.get("serializeData") or {}
+    ct_val = inner.get("clothType")
+    geo["clothType"] = ct_val if ct_val is not None else tt.get("clothType")
     geo["magic"] = int(tt.get("magicClothType") or 0)
     geo["block"] = comp["name"]
     _GEO_CACHE[key] = geo

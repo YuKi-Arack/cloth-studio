@@ -615,6 +615,25 @@ window.__ModuleLoader__.load({
       angleCurve: '角度回正是否使用曲线（stiffness.useCurve）。\n**实测：为 1 时数值被曲线覆盖，改 angleRestore 完全无效**。\n想手调数值必须设 0。',
     }
 
+    // 布料类型（clothType）：不是手感参数，是运行时的求解分支，写进包里那份
+    // serializeData/clothSerializeData.clothType。2026-12-09 实测：
+    //   · 只改预制体两份、资产包那份不动 → 游戏里看不出任何变化；
+    //   · 资产包 + 预制体都改成 10 → 立刻出现上下弹跳。
+    // 所以这个字段必须三份副本一起写（applyGrow 会按 copies 全写）。
+    const CLOTH_TYPES = [
+      {
+        v: 10, name: '网格布 MeshSpring',
+        hint: '网格顶点参与模拟：会被骨骼带着上下压弹、左右摆，皮肤跟着一起动；'
+          + '跳跃时胸口的上下形变来自物理。绝大多数角色的胸部块是这一型。',
+      },
+      {
+        v: 1, name: '骨链 BoneCloth',
+        hint: '只旋转骨骼、不写网格顶点：只有左右摆动，**没有上下形变**；'
+          + '跳跃时动画会把胸抬起来，但物理不参与上下。左右乱摆、加了重力也不掉就是这个原因。',
+      },
+    ]
+    const typeInfoOf = (v) => CLOTH_TYPES.find((t) => Number(t.v) === Number(v)) || null
+
     // 官方口径：字段路径 / 官方区间 / 官方默认 / 官方说明 / 官方备注（出处见 docs/PARAMS.md）
     const OFFICIAL = {
       blendWeight: ["blendWeight", "0~1", "1.0", "原始姿势与模拟结果的混合比例", ""],
@@ -894,6 +913,7 @@ window.__ModuleLoader__.load({
 .ct-comp-name{flex:1;min-width:0;background:none;border:0;padding:0;font:inherit;color:inherit;text-align:left;cursor:pointer;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .ct-comp[data-active="true"] .ct-comp-name{color:var(--dsw-alias-brand-primary,#247bbf);font-weight:600}
 .ct-comp-suf{flex:none;font-size:11px;color:var(--dsw-alias-label-secondary,#5a5a66);font-variant-numeric:tabular-nums}
+.ct-comp-type{flex:none;font-size:10px;line-height:16px;padding:0 5px;border-radius:8px;border:1px solid rgba(255,167,38,.45);color:#ffa726;background:rgba(255,167,38,.08)}
 .ct-groups{display:flex;flex-direction:column;gap:14px}
 .ct-import-run{border:1px solid var(--dsw-alias-border-l1,#e8e8ee);border-radius:6px;padding:8px 10px;margin-top:8px;background:var(--dsw-alias-bg-l1,#fafafc)}
 .ct-import-run-bar{height:4px;border-radius:2px;background:var(--dsw-alias-border-l1,#e8e8ee);overflow:hidden}
@@ -5634,6 +5654,16 @@ window.__ModuleLoader__.load({
                 onClick: () => setActive(c.name),
               }, label(c)),
               h('span', { className: 'ct-comp-suf' }, c.suffix || ''),
+              // 只给「本该有上下物理」的部位挂提示：胸部 XX / ED 用骨链是这个角色独一份的
+              // 特例（见 TECH.md §41），别的地方骨链是正常形态，标满屏反而看不见重点。
+              (((edits[c.name] && edits[c.name].clothType) ?? (c.params && c.params.clothType) ?? c.clothType) === 1
+                && ['XX', 'ED'].includes(String(c.suffix || '').toUpperCase()))
+                ? h('span', {
+                  className: 'ct-comp-type',
+                  title: '这块是骨链（clothType=1）：只转骨骼、只有左右摆，没有上下形变。\n'
+                    + '要上下弹就得在「物理类型」里改成网格布，再装一次。',
+                }, '骨链·无上下')
+                : null,
             )))
             : h('div', { className: 'ct-hint', style: { marginTop: 10 } }, '还没读到组件'),
           h('div', { className: 'ct-fields', style: { marginTop: 12 } },
@@ -5646,7 +5676,29 @@ window.__ModuleLoader__.load({
                 onChange: (e) => setLabelDraft(e.target.value),
                 onBlur: saveLabel,
                 onKeyDown: (e) => { if (e.key === 'Enter') e.currentTarget.blur() },
-              }))),
+              })),
+            h('div', { className: 'ct-field' },
+              h('span', {
+                title: '布料类型（clothType）：决定运行时走哪条求解路径，装进包才生效。\n'
+                  + '网格布＝顶点参与模拟，有上下压弹；骨链＝只转骨骼，只有左右摆。',
+              }, '物理类型'),
+              h('select', {
+                className: 'ct-select',
+                disabled: !current,
+                value: String(params.clothType ?? defaults.clothType ?? current?.clothType ?? ''),
+                onChange: (e) => setParam('clothType', Number(e.target.value)),
+              },
+              CLOTH_TYPES.map((t) => h('option', { value: t.v, key: t.v }, t.name)),
+              // 包里是别的值时也让它显示出来，不要静默回落到第一项
+              (current && current.clothType !== null && current.clothType !== undefined
+                && !typeInfoOf(current.clothType))
+                ? h('option', { value: current.clothType, key: 'raw' },
+                  `其它(${current.clothType})`)
+                : null)),
+            h('div', { className: 'ct-hint' },
+              typeInfoOf(params.clothType ?? defaults.clothType ?? current?.clothType)
+                ? typeInfoOf(params.clothType ?? defaults.clothType ?? current?.clothType).hint
+                : '这个组件在包里没有类型字段（可能不是布料组件）')),
         ),
 
         h(BaseCard, { onSaved: () => setBaseVer((n) => n + 1) }),

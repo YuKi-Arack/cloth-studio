@@ -1,6 +1,6 @@
 {
   "name": "@local/cloth-studio-dev",
-  "version": "0.1.61",
+  "version": "0.1.62",
   "private": true,
   "type": "module",
   "description": "布料工作台：参数编辑 + 骨架物理预览（路径/密钥/缓存全部走本机配置，仓库不含游戏资源）（测试版：改这里不会影响发行包）",
