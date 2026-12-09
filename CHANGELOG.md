@@ -15,6 +15,40 @@
 改动直接进现有安装管线（`applyGrow` 会把该组件的每份副本都写一遍，
 塞不下自动扩段），装完和别的参数一样可以「还原原始文件」退回。
 
+### 参数命名对齐官方手册（只改文字，不动键值）
+
+面板显示名、分组标题、tooltip 全部按 `ClothSerializeData` 官方字段与官方说明重写，
+内部键、写盘路径、导入导出 JSON 一律不变。主要修正：
+
+| 之前 | 之后 | 官方依据 |
+|---|---|---|
+| 根部旋转插值 | 链内旋转插值 rotInterpolation | 作用于**活动点**，不是根部 |
+| 根部旋转分配 | 根骨朝向跟随 rootRotation | 0=保持原姿势，1=朝子骨方向（多子取平均） |
+| 减速 atten | 回正速度衰减 velocityAtten | velocityAttenuation，只作用于回正 |
+| 拉扯 tether | 回位压缩 tetherComp | distanceCompression：最大缩小限界 |
+| 重力衰减 | 初始姿势重力衰减 | gravityFalloff：按初始姿势衰减，1.0=初始姿势零重力 |
+| 运动约束刚度 | 背挡斥力 stiffness | motionConstraint.stiffness = repulsive force |
+| 碰撞半径 radius | 粒子半径 radius | Particle Radius |
+| 强度 blend | 物理占比 blendWeight | 原姿势与模拟结果的混合比例 |
+| 弹簧范围 | 弹簧位移上限 limitDistance | 与 `colliderLimitDist` 同名字段，必须区分 |
+| 碰撞距离限 | 碰撞位移上限(仅骨弹簧) | 官方注明只有 BoneSpring 使用 |
+| 布料质量 | 相互碰撞质量 clothMass | 只在相互碰撞里用 |
+| 惯性平滑 / 世界惯性 / 局部惯性 | 世界影响平滑 / 世界影响 / 局部影响 | 官方是 World/Local Influence |
+| 阻尼曲线与(0/1) 等三条 | 阻尼曲线开关 等 | 错字（"与"应为"开"） |
+| 姿态比 / 角度回正 / 结构刚度 | 动画姿态比 / 回正刚度 / 连接刚度 | 官方 name |
+| 碰撞模式 | 碰撞判定模式(0关/1点/2边) | 0=None/1=Point/2=Edge |
+| 法线限制比 | 法向位移比 normalLimitRatio | Normal Limit Ratio |
+| 复位稳定时间 | 重置后稳定时间 | stablizationTimeAfterReset（官方字段拼写如此） |
+| 最大位移 | 最大移动范围 | Max Distance = travel range |
+| 自碰撞厚度 | 表面厚度 surfaceThickness | Surface Thickness |
+| 防穿透 backstop | 背挡开关 backstop | useBackstop |
+
+分组标题：`弹簧噪声与根部` → **旋转控制**；`运动约束` → **最大范围与背挡**。
+
+tooltip（`TIPS`，60 条）重写为官方口径：每条先给官方字段与定义，再写
+**调高 / 调低各会怎样**（官方参数页的方向性描述），不再混入游戏内的实测数字。
+`rotationalInterpolation` 与 `rootRotation` 的官方说明也一并改对（前者是活动点，末端永远朝父级）。
+
 ### 按物理类型禁用不生效的参数
 
 布型定了以后有些参数拖了根本不动，现在按 `clothType` 自动置灰（连数字框一起）：
