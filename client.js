@@ -592,7 +592,7 @@ window.__ModuleLoader__.load({
       selfThickness: '官方 surfaceThickness：自碰撞厚度。判定只用这个厚度，顶点半径不参与。\n厚度是双方相加：0.005m 实际间隔 0.01m。',
       clothMass: '官方 clothMass：布料自身重量 0~1，越大越重。\n用来避免“小配件把大裙子推下去”。',
       colliderMode: '官方 mode：0=None 关闭，1=Point 点判定，2=Edge 边判定。',
-      colliderLimitDist: '官方 limitDistance：顶点被碰撞体推离原点的最大距离。\n**官方注明目前只有 BoneSpring 用到**，网格布改了基本没反应。',
+      colliderLimitDist: '官方 limitDistance：顶点被碰撞体推离原点的最大距离。\n**官方注明目前只有 BoneSpring 用到**，骨链/网格布改了都没反应。',
       maxDistance: '官方 maxDistance：最大移动范围（要配合 maxDistUse 开）。\n**是"最多允许离开原位多远"的上限，不是幅度**。\n实测踩过坑：按比例算成 7mm，结果三块布料完全不可见。胸部定稿 0.37。',
       maxDistUse: '官方 useMaxDistance：最大移动范围开关。',
       backstopRadius: '官方 backstopRadius：背挡球半径，0.1~10。',
@@ -622,13 +622,14 @@ window.__ModuleLoader__.load({
     // 所以这个字段必须三份副本一起写（applyGrow 会按 copies 全写）。
     const CLOTH_TYPES = [
       {
-        v: 10, name: '网格布 MeshSpring',
-        hint: '网格顶点参与模拟：会被骨骼带着上下压弹、左右摆，皮肤跟着一起动；'
-          + '跳跃时胸口的上下形变来自物理。绝大多数角色的胸部块是这一型。',
+        v: 10, name: '骨弹簧 BoneSpring',
+        hint: '给骨骼加弹簧位移（官方说明里就是拿它做胸部晃动）：骨骼被带着上下压、左右摆；'
+          + '上下形变来自骨骼位移、不是网格顶点。重力自动关闭、不支持自碰撞、连接固定线形。'
+          + '绝大多数角色的胸部块是这一型。',
       },
       {
         v: 1, name: '骨链 BoneCloth',
-        hint: '只旋转骨骼、不写网格顶点：只有左右摆动，**没有上下形变**；'
+        hint: '只旋转骨骼、没有弹簧位移：只有左右摆动，**没有上下形变**；'
           + '跳跃时动画会把胸抬起来，但物理不参与上下。左右乱摆、加了重力也不掉就是这个原因。',
       },
     ]
@@ -5661,7 +5662,7 @@ window.__ModuleLoader__.load({
                 ? h('span', {
                   className: 'ct-comp-type',
                   title: '这块是骨链（clothType=1）：只转骨骼、只有左右摆，没有上下形变。\n'
-                    + '要上下弹就得在「物理类型」里改成网格布，再装一次。',
+                    + '要上下弹就得在「物理类型」里改成骨弹簧，再装一次。',
                 }, '骨链·无上下')
                 : null,
             )))
@@ -5680,7 +5681,7 @@ window.__ModuleLoader__.load({
             h('div', { className: 'ct-field' },
               h('span', {
                 title: '布料类型（clothType）：决定运行时走哪条求解路径，装进包才生效。\n'
-                  + '网格布＝顶点参与模拟，有上下压弹；骨链＝只转骨骼，只有左右摆。',
+                  + '骨弹簧＝骨骼带弹簧位移，有上下压弹；骨链＝只转骨骼，只有左右摆。',
               }, '物理类型'),
               h('select', {
                 className: 'ct-select',

@@ -23,7 +23,7 @@ output/install_backup_*/      每次安装前的三件套快照
   `base()` 只认 `backup/*.orig`，缺失才退化成当前包并打警告。
 - **`clothType` 是结构字段，不是手感参数**：进 `PARAMS`（路径 `clothType`，相对内层
   `serializeData` / `clothSerializeData`），但不进任何滑条组，只由组件卡的「物理类型」
-  下拉框写。值域只有 `1`（骨链，只有左右摆）和 `10`（网格布，有上下形变）；
+  下拉框写。值域只有 `1`（骨链，只有左右摆）和 `10`（骨弹簧 BoneSpring，骨骼带弹簧位移，有上下形变）；
   `_sanitize_params` 会拒绝其它值——写错会让组件不初始化。
   资产包副本的 MonoBehaviour 顶层还有一个同名 `clothType`，**不参与运行时分支**，
   不用写；三份副本的内层都要写（2026-12-09 实测，见 TECH.md §41）。
