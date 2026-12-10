@@ -100,6 +100,10 @@ ROOTS = [
 ]
 BACKUP_DIR = os.path.join(DATA, "backup")
 OUT_DIR = os.path.join(DATA, "output")
+# 内置归档：游戏只从 StreamingAssets 读它，改更新层那份副本对游戏毫无作用，
+# 反而让主清单段偏移/内置名录对不上（0.1.62 起它被并入了组件副本集合）。
+# 整只过滤：不读、不写、不重切、不进值表。
+SKIP_BUNDLES = frozenset({"3nli0ssvzg5g6wngxndaxw.r"})
 INDEX_FILE = os.path.join(DATA, "bundles_index.json")
 CHARS_FILE = os.path.join(DATA, "characters.json")
 LABELS = os.path.join(DATA, "labels.json")
@@ -1693,6 +1697,10 @@ def _components_of_uncached(char):
     logical = {}
 
     def add(bundle, off, comp_name, root, mode, origin="asset"):
+        # 内置归档整只跳过（见 SKIP_BUNDLES 的注释）。放在最前面：后面三个
+        # 循环（资产包 / 预制体 / 过场）都从这里进来，一处拦掉就够了。
+        if bundle in SKIP_BUNDLES:
+            return
         m = MESH_RE.search(comp_name)
         kind, mesh = (m.group(1), m.group(2)) if m else ("cloth", "")
         if allowed is not None and mesh not in allowed[kind]:
@@ -1743,6 +1751,11 @@ def _components_of_uncached(char):
     for key in sorted(logical, key=lambda x: (x[0], x[1], x[2])):
         item = logical[key]
         copies = item["copies"]
+        # 兜底再滤一次：磁盘里旧缓存/旧值表可能还带着内置归档的副本
+        if SKIP_BUNDLES:
+            copies = [c for c in copies if c.get("bundle") not in SKIP_BUNDLES]
+            if not copies:
+                continue
         # 更新层优先：同一个组件两层都有时，只改游戏真正读的那份。
         # 流式包(StreamingAssets)是独立的一套清单（自带更旧的版本号），
         # 混在一起改会改错 manifest，所以这里仍然只取常驻包那份。
@@ -2976,6 +2989,8 @@ def act_apply_fit(req):
     res["md5"] = written[0]["md5"] if len(written) == 1 else None
     if req.get("install"):
         for name in outputs:
+            if name in SKIP_BUNDLES:        # 内置归档：不写游戏（见 SKIP_BUNDLES）
+                continue
             old_bytes = None
             try:
                 with open(bundle_path(name), "rb") as f:
@@ -4151,6 +4166,16 @@ def act_apply_grow(req):
             if b in names:
                 groups.setdefault(b, {})[key] = entry
 
+    # 内置归档整只不装（见 SKIP_BUNDLES）：值表里可能还残留旧版本写进去的条目，
+    # 这里连 names/groups 一起滤掉，后面的扩容、重切、清单都没机会碰它。
+    if SKIP_BUNDLES:
+        names = [n for n in names if n not in SKIP_BUNDLES]
+        groups = {b: v for b, v in groups.items() if b not in SKIP_BUNDLES}
+        if not names:
+            return {"ok": False, "char": char,
+                    "error": "本次只剩内置归档可装，已跳过（游戏只读 StreamingAssets 那份，"
+                             "改更新层副本无效）：%s" % "、".join(sorted(SKIP_BUNDLES))}
+
     _mark("scan", _t)
     dry = bool(req.get("dry"))
     # 链式打补丁：值表 key 是原始 .r 的段偏移，底稿却可能是上一个角色的产物
@@ -4662,6 +4687,15 @@ def install_grown(req):
         h_path = (meta.get("hash") or {}).get("path")
         if not bundles or not m_path or not h_path:
             return {"ok": False, "error": "grow_last.json 不完整：%s" % meta_path}
+
+    # 内置归档绝不允许经安装路径写进游戏（见 SKIP_BUNDLES）：产物里冒出一条就拒装，
+    # 不能指望上游已经滤干净——这条是把"游戏能启动"钉死在安装口上。
+    _bad = [os.path.basename(b.get("name") or "") for b in bundles]
+    _bad = [n for n in _bad if n in SKIP_BUNDLES]
+    if _bad:
+        return {"ok": False, "stage": "prepare",
+                "error": "产物里含内置归档 %s，拒绝安装（游戏只读 StreamingAssets 那份，"
+                         "改更新层副本会让主清单与内置名录对不上）" % "、".join(_bad)}
 
     missing = [p for p in [b["r"] for b in bundles] + [m_path, h_path]
                if not p or not os.path.exists(p)]
@@ -5237,6 +5271,8 @@ def act_install(req):
     names = _char_bundles_of(char) or sorted(groups)
     done = []
     for name in names:
+        if name in SKIP_BUNDLES:       # 内置归档：不写游戏（见 SKIP_BUNDLES）
+            continue
         if name in groups:
             data, blocks, info = render_bundle(name, groups[name])
             if data is None:
