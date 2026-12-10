@@ -103,7 +103,16 @@ OUT_DIR = os.path.join(DATA, "output")
 # 内置归档：游戏只从 StreamingAssets 读它，改更新层那份副本对游戏毫无作用，
 # 反而让主清单段偏移/内置名录对不上（0.1.62 起它被并入了组件副本集合）。
 # 整只过滤：不读、不写、不重切、不进值表。
-SKIP_BUNDLES = frozenset({"3nli0ssvzg5g6wngxndaxw.r"})
+#
+# **绝不写死包名**：包名（BundleGUID）是内容派生的，每次热更重打包都会变，
+# 写死的集合下次更新就静默失效、写坏包的问题会原样复现。判据一律从游戏自己的
+# 数据现算（见 _builtin_names / _is_builtin_archive）：
+#   ① StreamingAssets/.res/<包>/BuildinCatalog.json 里的 FileName
+#   ② 该目录下实际存在的 .r 文件
+#   ③ 都读不到时，退到启动器 manifest.json 的 files[].path
+# 规则：有 StreamingAssets 副本、且（更新层没有该包 或 两份大小相同）→ 内置，跳过；
+# 两份大小不同（说明热更是真的覆盖了）→ 视为可写，不误拒真补丁。
+_BUILTIN = {"key": None, "names": None, "logged": False}
 INDEX_FILE = os.path.join(DATA, "bundles_index.json")
 CHARS_FILE = os.path.join(DATA, "characters.json")
 LABELS = os.path.join(DATA, "labels.json")
@@ -342,6 +351,110 @@ def bundle_path(name):
 
 def backup_path(name):
     return os.path.join(BACKUP_DIR, name + ".orig")
+
+
+# ---------------------------------------------------------------- 内置归档判定
+def _stream_pkg_dir():
+    """StreamingAssets 里那个包目录（内置副本住这儿）。"""
+    return os.path.join(STREAM_RES, "default_package")
+
+
+def _builtin_names():
+    """内置归档的包名集合 —— 从游戏自己的数据现算，**不写死任何名字**。
+
+    为什么不能写死：包名（BundleGUID）由内容派生，每次热更重打包都会换新名字；
+    写死的集合会在下一次更新后静默失效，写坏内置包的问题就原样复现。
+
+    来源按可靠性排序，任一可用即可：
+      ① `<StreamingAssets>/.res/<包>/BuildinCatalog.json` 的 `FileName`
+         （游戏自己的内置名录，带 PackageVersion，每版本重写）
+      ② 该目录下实际存在的 `*.r`
+      ③ 以上都读不到时，退到启动器 `manifest.json` 的 `files[].path`
+    结果按「名录 size+mtime / 目录 mtime」缓存，游戏热更后自动失效重建。
+    全部来源都不可用时返回 None —— 调用方必须保守处理，绝不能默认放行。
+    """
+    pkg = _stream_pkg_dir()
+    cat = os.path.join(pkg, "BuildinCatalog.json")
+    try:
+        st = os.stat(cat)
+        key = ("cat", st.st_size, st.st_mtime_ns, os.path.getmtime(pkg))
+    except OSError:
+        st = None
+        key = ("dir", pkg)
+    if _BUILTIN["names"] is not None and _BUILTIN["key"] == key:
+        return _BUILTIN["names"]
+
+    names = None
+    src = ""
+    if st is not None:
+        try:
+            with open(cat, encoding="utf-8") as f:
+                cat_d = json.load(f)
+            got = {w.get("FileName") for w in (cat_d.get("Wrappers") or [])}
+            got.discard(None)
+            if got:
+                names, src = got, "BuildinCatalog.json"
+        except Exception as e:
+            sys.stderr.write("[warn] 内置名录读取失败（%s），改用目录扫描：%s\n"
+                             % (os.path.basename(cat), e))
+    if names is None:
+        try:
+            got = {f for f in os.listdir(pkg) if f.endswith(".r")}
+            if got:
+                names, src = got, "StreamingAssets 目录"
+        except OSError:
+            pass
+    if names is None:
+        try:
+            man = os.path.join(CFG.load()["gameDir"], "manifest.json")
+            with open(man, encoding="utf-8") as f:
+                d = json.load(f)
+            got = {os.path.basename(x.get("path") or "") for x in (d.get("files") or [])}
+            got = {x for x in got if x.endswith(".r")}
+            if got:
+                names, src = got, "启动器 manifest.json"
+        except Exception:
+            pass
+
+    if names is None:
+        sys.stderr.write("[warn] 读不到内置归档名录（StreamingAssets / 启动器清单都不可用），"
+                         "只能按 StreamingAssets 里是否存在同名文件判断\n")
+        _BUILTIN.update({"key": key, "names": None})
+        return None
+    _BUILTIN.update({"key": key, "names": names})
+    if not _BUILTIN["logged"]:
+        _BUILTIN["logged"] = True
+        sys.stderr.write("[cloth] 内置归档 %d 个（来源：%s）\n" % (len(names), src))
+    return names
+
+
+def _is_builtin_archive(name):
+    """这个包是不是"内置归档"——游戏只读 StreamingAssets 里那份，不能写。
+
+    判据（全部来自游戏数据，不看包名本身）：
+      - 名录/目录里有它，且 StreamingAssets 里真有这个文件；
+      - 并且：更新层没有同名副本（只有内置一份），或两份**大小相同**（同一份）。
+
+    两份大小不同说明热更真的覆盖了更新层那份，游戏读更新层 → 当作可写，
+    避免以后误拒真实补丁。
+    """
+    if not name:
+        return False
+    stream = os.path.join(_stream_pkg_dir(), name)
+    names = _builtin_names()
+    if names is None:                      # 名录不可用：只能看文件在不在
+        return os.path.exists(stream)
+    if name not in names:
+        return False
+    if not os.path.exists(stream):
+        return False                       # 名录登记了但文件不在，游戏读不到它
+    local = os.path.join(DATA_RES, "default_package", "BundleFiles", name)
+    if not os.path.exists(local):
+        return True                        # 只有内置一份
+    try:
+        return os.path.getsize(local) == os.path.getsize(stream)
+    except OSError:
+        return True
 
 
 def output_path(name):
@@ -1697,9 +1810,9 @@ def _components_of_uncached(char):
     logical = {}
 
     def add(bundle, off, comp_name, root, mode, origin="asset"):
-        # 内置归档整只跳过（见 SKIP_BUNDLES 的注释）。放在最前面：后面三个
-        # 循环（资产包 / 预制体 / 过场）都从这里进来，一处拦掉就够了。
-        if bundle in SKIP_BUNDLES:
+        # 内置归档整只跳过（判据见 _is_builtin_archive，不写死包名）。放在最前面：
+        # 后面三个循环（资产包 / 预制体 / 过场）都从这里进来，一处拦掉就够了。
+        if _is_builtin_archive(bundle):
             return
         m = MESH_RE.search(comp_name)
         kind, mesh = (m.group(1), m.group(2)) if m else ("cloth", "")
@@ -1752,10 +1865,9 @@ def _components_of_uncached(char):
         item = logical[key]
         copies = item["copies"]
         # 兜底再滤一次：磁盘里旧缓存/旧值表可能还带着内置归档的副本
-        if SKIP_BUNDLES:
-            copies = [c for c in copies if c.get("bundle") not in SKIP_BUNDLES]
-            if not copies:
-                continue
+        copies = [c for c in copies if not _is_builtin_archive(c.get("bundle") or "")]
+        if not copies:
+            continue
         # 更新层优先：同一个组件两层都有时，只改游戏真正读的那份。
         # 流式包(StreamingAssets)是独立的一套清单（自带更旧的版本号），
         # 混在一起改会改错 manifest，所以这里仍然只取常驻包那份。
@@ -2989,7 +3101,7 @@ def act_apply_fit(req):
     res["md5"] = written[0]["md5"] if len(written) == 1 else None
     if req.get("install"):
         for name in outputs:
-            if name in SKIP_BUNDLES:        # 内置归档：不写游戏（见 SKIP_BUNDLES）
+            if _is_builtin_archive(name):    # 内置归档：不写游戏
                 continue
             old_bytes = None
             try:
@@ -4166,15 +4278,17 @@ def act_apply_grow(req):
             if b in names:
                 groups.setdefault(b, {})[key] = entry
 
-    # 内置归档整只不装（见 SKIP_BUNDLES）：值表里可能还残留旧版本写进去的条目，
-    # 这里连 names/groups 一起滤掉，后面的扩容、重切、清单都没机会碰它。
-    if SKIP_BUNDLES:
-        names = [n for n in names if n not in SKIP_BUNDLES]
-        groups = {b: v for b, v in groups.items() if b not in SKIP_BUNDLES}
-        if not names:
-            return {"ok": False, "char": char,
-                    "error": "本次只剩内置归档可装，已跳过（游戏只读 StreamingAssets 那份，"
-                             "改更新层副本无效）：%s" % "、".join(sorted(SKIP_BUNDLES))}
+    # 内置归档整只不装（判据见 _is_builtin_archive，不写死包名）：值表里可能还残留
+    # 旧版本写进去的条目，这里连 names/groups 一起滤掉，后面的扩容、重切、清单都没机会碰它。
+    if names:
+        _skip = [n for n in names if _is_builtin_archive(n)]
+        if _skip:
+            names = [n for n in names if n not in set(_skip)]
+            groups = {b: v for b, v in groups.items() if b not in set(_skip)}
+            if not names:
+                return {"ok": False, "char": char,
+                        "error": "本次只剩内置归档可装，已跳过（游戏只读 StreamingAssets 那份，"
+                                 "改更新层副本无效）：%s" % "、".join(sorted(_skip))}
 
     _mark("scan", _t)
     dry = bool(req.get("dry"))
@@ -4688,10 +4802,10 @@ def install_grown(req):
         if not bundles or not m_path or not h_path:
             return {"ok": False, "error": "grow_last.json 不完整：%s" % meta_path}
 
-    # 内置归档绝不允许经安装路径写进游戏（见 SKIP_BUNDLES）：产物里冒出一条就拒装，
-    # 不能指望上游已经滤干净——这条是把"游戏能启动"钉死在安装口上。
+    # 内置归档绝不允许经安装路径写进游戏：产物里冒出一条就拒装，不能指望上游已经
+    # 滤干净——这条是把"游戏能启动"钉死在安装口上。判据动态，不写死包名。
     _bad = [os.path.basename(b.get("name") or "") for b in bundles]
-    _bad = [n for n in _bad if n in SKIP_BUNDLES]
+    _bad = [n for n in _bad if _is_builtin_archive(n)]
     if _bad:
         return {"ok": False, "stage": "prepare",
                 "error": "产物里含内置归档 %s，拒绝安装（游戏只读 StreamingAssets 那份，"
@@ -5271,7 +5385,7 @@ def act_install(req):
     names = _char_bundles_of(char) or sorted(groups)
     done = []
     for name in names:
-        if name in SKIP_BUNDLES:       # 内置归档：不写游戏（见 SKIP_BUNDLES）
+        if _is_builtin_archive(name):  # 内置归档：不写游戏
             continue
         if name in groups:
             data, blocks, info = render_bundle(name, groups[name])
